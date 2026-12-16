@@ -1,0 +1,157 @@
+using System;
+
+namespace MetagameAnalysis
+{
+    /// <summary>
+    /// Розв'язує гру з нульовою сумою (матриця виграшів M, розмір n x n)
+    /// методом фіктивної гри (Fictitious Play, Brown, 1951).
+    ///
+    /// Ідея алгоритму дуже проста й не потребує симплекс-методу чи лінійної
+    /// алгебри:
+    ///   1. Кожен гравець "пам'ятає", скільки разів суперник грав кожну
+    ///      зі своїх стратегій за всю історію (накопичувальні лічильники).
+    ///   2. На кожному кроці гравець грає НАЙКРАЩУ відповідь (best response)
+    ///      проти емпіричного розподілу суперника (тобто проти того, як
+    ///      суперник грав у середньому до цього моменту).
+    ///   3. Після багатьох ітерацій частота, з якою кожен гравець фактично
+    ///      зіграв кожну зі своїх стратегій, збігається до рівноваги Неша
+    ///      (для гри з нульовою сумою це доведено, Robinson, 1951).
+    ///
+    /// Тобто рівновага не "вираховується" формулою одразу, а виникає як
+    /// статистика поведінки двох "роботів", які грають один проти одного
+    /// багато тисяч разів, щоразу обираючи найкращу відповідь на те, що
+    /// бачили від суперника дотепер.
+    /// </summary>
+    public static class NashSolver
+    {
+        /// <summary>
+        /// M[i, j] = виграш гравця-рядка (архетипу i), коли він зустрічає
+        /// архетип j (стовпець). Для нашої метагри зручно задавати M як
+        /// "відцентровану" ймовірність перемоги: M[i,j] = P(i перемагає j) - 0.5,
+        /// тобто позитивне число означає перевагу архетипу i, від'ємне -
+        /// перевагу архетипу j, а 0 - рівний матчап.
+        /// </summary>
+        public static (double[] rowStrategy, double[] colStrategy, double gameValue)
+            Solve(double[,] M, int iterations = 200000)
+        {
+            int n = M.GetLength(0); // кількість архетипів гравця-рядка
+            int m = M.GetLength(1); // кількість архетипів гравця-стовпця
+
+            // Накопичені суми виграшів, якби гравець весь час грав стратегію i
+            // (чи j) проти всієї історії ходів суперника.
+            double[] rowCumulativePayoff = new double[n];
+            double[] colCumulativePayoff = new double[m];
+
+            // Скільки разів кожна стратегія фактично була зіграна -
+            // саме із цих чисел ми відновимо змішану стратегію (ймовірності).
+            int[] rowPlayCount = new int[n];
+            int[] colPlayCount = new int[m];
+
+            int rowChoice = 0; // з чого довільно починаємо (вибір не впливає на кінцевий результат)
+
+            for (int t = 0; t < iterations; t++)
+            {
+                // Крок 1: гравець-стовпець бачить, що гравець-рядок щойно
+                // зіграв rowChoice, і додає відповідний рядок матриці до
+                // своєї статистики (бо саме такий виграш отримав би гравець-рядок
+                // проти кожного з варіантів стовпця).
+                for (int j = 0; j < m; j++)
+                    colCumulativePayoff[j] += M[rowChoice, j];
+
+                // Гравець-стовпець хоче МІНІМІЗУВАТИ виграш гравця-рядка (гра з
+                // нульовою сумою), тому обирає стовпець із найменшою накопиченою сумою.
+                int colChoice = ArgMin(colCumulativePayoff);
+                colPlayCount[colChoice]++;
+
+                // Крок 2: симетрично гравець-рядок реагує на щойно зіграний стовпець.
+                for (int i = 0; i < n; i++)
+                    rowCumulativePayoff[i] += M[i, colChoice];
+
+                // Гравець-рядок хоче МАКСИМІЗУВАТИ свій виграш.
+                rowChoice = ArgMax(rowCumulativePayoff);
+                rowPlayCount[rowChoice]++;
+            }
+
+            double[] rowStrategy = Normalize(rowPlayCount, iterations);
+            double[] colStrategy = Normalize(colPlayCount, iterations);
+            double gameValue = ExpectedPayoff(M, rowStrategy, colStrategy);
+
+            return (rowStrategy, colStrategy, gameValue);
+        }
+
+        private static int ArgMax(double[] values)
+        {
+            int best = 0;
+            for (int i = 1; i < values.Length; i++)
+                if (values[i] > values[best]) best = i;
+            return best;
+        }
+
+        private static int ArgMin(double[] values)
+        {
+            int best = 0;
+            for (int i = 1; i < values.Length; i++)
+                if (values[i] < values[best]) best = i;
+            return best;
+        }
+
+        private static double[] Normalize(int[] counts, int total)
+        {
+            double[] result = new double[counts.Length];
+            for (int i = 0; i < counts.Length; i++)
+                result[i] = (double)counts[i] / total;
+            return result;
+        }
+
+        private static double ExpectedPayoff(double[,] M, double[] p, double[] q)
+        {
+            double sum = 0;
+            for (int i = 0; i < p.Length; i++)
+                for (int j = 0; j < q.Length; j++)
+                    sum += p[i] * M[i, j] * q[j];
+            return sum;
+        }
+    }
+
+    public class Program
+    {
+        public static void Main()
+        {
+            // Порядок архетипів (однаковий для рядків і стовпців):
+            // 0 Sun Offense, 1 Rain Control, 2 Grassy Terrain Offense,
+            // 3 Psychic Terrain Offense, 4 Trick Room, 5 Tailwind Offense,
+            // 6 Tailwind Hyper Offense, 7 Snow Control
+            string[] archetypes = { "Sun", "Rain", "Grassy", "Psychic", "TrickRoom", "TailwindOff", "THO", "Snow" };
+
+            // Сама матриця шансів перемоги одного архетипу над іншим,
+            // у порядку зазначеним вище, якщо потрібно "погратись" з числами,
+            // потрібно вставити нову матрицю або змінити числа тут.
+            double[,] metaMatrix =
+            {
+                {  0.000,  0.300,  0.070,  0.000, -0.085, -0.155, -0.500,  0.300 },
+                { -0.300,  0.000, -0.140,  0.000, -0.085, -0.155, -0.500, -0.300 },
+                { -0.070,  0.140,  0.000,  0.350, -0.085, -0.155, -0.235, -0.070 },
+                {  0.000,  0.000, -0.350,  0.000, -0.085, -0.155, -0.500, -0.070 },
+                {  0.085,  0.085,  0.085,  0.085,  0.000,  0.155, -0.300,  0.145 },
+                {  0.155,  0.155,  0.155,  0.155, -0.155,  0.000, -0.170, -0.015 },
+                {  0.500,  0.500,  0.235,  0.500,  0.300,  0.170,  0.000, -0.300 },
+                { -0.300,  0.300,  0.070,  0.070, -0.145,  0.015,  0.300,  0.000 }
+            };
+
+            var (p, q, v) = NashSolver.Solve(metaMatrix);
+
+            Console.WriteLine("Оптимальна (метова) суміш архетипів:");
+            for (int i = 0; i < archetypes.Length; i++)
+                Console.WriteLine($"  {archetypes[i],-12}: {p[i] * 100:F1}%");
+
+            Console.WriteLine("\nЦіна гри (v, має бути ~0 для симетричної гри): " + v.ToString("F4"));
+
+            // Перевірочний приклад з розділу 1.2 (M11=3, M12=-1, M21=-2, M22=1,
+            // очікувано p1≈0.4286, v≈0.143) лишається нижче як окрема перевірка коректності солвера:
+            double[,] example = { { 3, -1 }, { -2, 1 } };
+            var (pEx, qEx, vEx) = NashSolver.Solve(example);
+            Console.WriteLine("\nПеревірка солвера на прикладі з розділу 1.2:");
+            Console.WriteLine("p1 = " + pEx[0].ToString("F4") + " (очікувано ≈0.4286), v = " + vEx.ToString("F4") + " (очікувано ≈0.1429)");
+        }
+    }
+}
