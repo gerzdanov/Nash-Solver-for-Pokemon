@@ -1,0 +1,58 @@
+using System;
+
+namespace MetagameAnalysis
+{
+    /// <summary>
+    /// Окремий, самодостатній розрахунок для вкладеної гри 2x2, що виникає
+    /// при виборі battled-4 лінійки одного bring-6 ростера проти двох
+    /// можливих варіантів відповіді суперника (розділ 3.5 роботи).
+    ///
+    /// На відміну від NashSolver.cs (основний солвер рівноваги методом
+    /// фіктивної гри для будь-якої NxN матриці архетипів), тут потрібна
+    /// лише одна закрита формула для матриці 2x2 - окремий файл, бо
+    /// задача інша: не метагра архетипів, а вибір конкретної лінійки
+    /// всередині одного ростера.
+    /// </summary>
+    public static class NestedLineupSolver
+    {
+        /// <summary>
+        /// m11, m12, m21, m22 - відсотки перемоги (0-100) лінійки гравця
+        /// (рядок: Wing 1 / Wing 2) проти варіанту відповіді суперника
+        /// (стовпець: опція 1 / опція 2).
+        /// Повертає: p1 - оптимальна частка Wing 1, p2 - частка Wing 2,
+        /// value - очікуваний результат (ціна гри) у відсотках.
+        /// </summary>
+        public static (double p1, double p2, double value) Solve(
+            double m11, double m12, double m21, double m22)
+        {
+            double denom = m11 - m12 - m21 + m22;
+            double p1 = (m22 - m21) / denom;
+            double p2 = 1 - p1;
+            double value = (m11 * m22 - m12 * m21) / denom;
+            return (p1, p2, value);
+        }
+    }
+
+    public class Program
+    {
+        public static void Main()
+        {
+            // Приклад з розділу 3.5: ростер Camporesi.
+            // Wing 1 ≈ Tailwind Offense, Wing 2 ≈ Snow Control.
+            // Суперник може привезти Sun Offense або THO.
+            // Якщо потрібно "погратись" з числами або замінити 
+            // шанси перемоги на нові, потрібно робити це тут.
+            var (p1, p2, value) = NestedLineupSolver.Solve(
+                m11: 65.5,  // Wing 1 проти Sun Offense
+                m12: 33,    // Wing 1 проти THO
+                m21: 20,    // Wing 2 проти Sun Offense
+                m22: 80     // Wing 2 проти THO
+            );
+
+            Console.WriteLine("Вкладена гра (приклад ростера Camporesi):");
+            Console.WriteLine($"  Wing 1 (Tailwind Offense): {p1 * 100:F1}%");
+            Console.WriteLine($"  Wing 2 (Snow Control): {p2 * 100:F1}%");
+            Console.WriteLine($"  Очікуваний результат (ціна гри): {value:F1}%");
+        }
+    }
+}
